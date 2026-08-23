@@ -1,0 +1,84 @@
+# Platform services: ingestion workers (one per signal).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingestion-logs
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ingestion-logs }
+  template:
+    metadata:
+      labels: { app: ingestion-logs }
+    spec:
+      containers:
+        - name: worker
+          image: rca-platform/python:dev
+          workingDir: /app/services/ingestion
+          command: ["python", "-m", "app.main", "--signal", "logs"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: DRAIN_STATE_PATH, value: /data/drain_logs.bin }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - name: drain-state
+              mountPath: /data
+      volumes:
+        - name: drain-state
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingestion-metrics
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ingestion-metrics }
+  template:
+    metadata:
+      labels: { app: ingestion-metrics }
+    spec:
+      containers:
+        - name: worker
+          image: rca-platform/python:dev
+          workingDir: /app/services/ingestion
+          command: ["python", "-m", "app.main", "--signal", "metrics"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 384Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingestion-traces
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ingestion-traces }
+  template:
+    metadata:
+      labels: { app: ingestion-traces }
+    spec:
+      containers:
+        - name: worker
+          image: rca-platform/python:dev
+          workingDir: /app/services/ingestion
+          command: ["python", "-m", "app.main", "--signal", "traces"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 384Mi }

@@ -1,0 +1,12 @@
+name: order_errors
+title: Edge service (order) fails internally
+injection:
+  type: errors
+  target: order
+  rate: 0.8
+  duration_min: 10
+expected:
+  root_service: order
+  cause_category: bug_logic
+  propagation_contains: []
+notes: Fault at the edge — no upstream to propagate to.

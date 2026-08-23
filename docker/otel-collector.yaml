@@ -1,0 +1,50 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 2s
+    send_batch_size: 512
+    send_batch_max_size: 2048
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+
+exporters:
+  # Telemetry flows to Redpanda; ingestion workers own the ClickHouse schema.
+  kafka/logs:
+    brokers: [redpanda:9092]
+    topic: otel_logs
+    encoding: otlp_proto
+  kafka/metrics:
+    brokers: [redpanda:9092]
+    topic: otel_metrics
+    encoding: otlp_proto
+  kafka/traces:
+    brokers: [redpanda:9092]
+    topic: otel_traces
+    encoding: otlp_proto
+
+service:
+  telemetry:
+    logs:
+      level: info
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [kafka/logs]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [kafka/metrics]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [kafka/traces]

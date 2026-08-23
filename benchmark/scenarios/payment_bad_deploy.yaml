@@ -1,0 +1,14 @@
+name: payment_bad_deploy
+title: Buggy release of payment (deploy event + errors)
+injection:
+  type: bad_deploy
+  target: payment
+  rate: 0.7
+  duration_min: 10
+expected:
+  root_service: payment
+  cause_category: deployment_regression
+  propagation_contains: ["order"]
+notes: >-
+  A deploy_events row is written at injection time — the RCA engine must
+  correlate "what changed" with "what broke" and recommend a rollback.

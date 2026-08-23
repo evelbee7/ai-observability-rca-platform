@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/node_modules/
+
+# Local env / secrets
+.env
+.env.local
+
+# Benchmark artifacts (keep scenarios, ignore run outputs)
+benchmark/runs/*/
+benchmark/runs/*.json
+benchmark/runs/*.md
+
+# Runtime state
+data/
+*.db
+*.bin
+drain_state/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

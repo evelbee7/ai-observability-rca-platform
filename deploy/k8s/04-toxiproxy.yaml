@@ -1,0 +1,46 @@
+# Static network proxies (created by the chaos orchestrator at startup).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toxiproxy
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: toxiproxy }
+  template:
+    metadata:
+      labels: { app: toxiproxy }
+    spec:
+      containers:
+        - name: toxiproxy
+          image: ghcr.io/shopify/toxiproxy:2.12.0
+          ports:
+            - containerPort: 8474
+              name: api
+            - containerPort: 8021
+            - containerPort: 8022
+            - containerPort: 8023
+            - containerPort: 8024
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: toxiproxy
+  namespace: rca
+spec:
+  selector: { app: toxiproxy }
+  ports:
+    - name: api
+      port: 8474
+    - name: p-payment
+      port: 8021
+    - name: p-inventory
+      port: 8022
+    - name: p-auth-o
+      port: 8023
+    - name: p-auth-p
+      port: 8024

@@ -1,0 +1,12 @@
+name: payment_cpu
+title: CPU starvation in payment
+injection:
+  type: cpu
+  target: payment
+  cpu_ms: 250
+  duration_min: 10
+expected:
+  root_service: payment
+  cause_category: resource_exhaustion_cpu
+  propagation_contains: ["order"]
+notes: Latency grows from CPU burn; visible in p95 + memory stays flat.

@@ -1,0 +1,12 @@
+name: payment_leak
+title: Memory leak in payment
+injection:
+  type: leak
+  target: payment
+  leak_mb: 6.0
+  duration_min: 12
+expected:
+  root_service: payment
+  cause_category: resource_exhaustion_memory
+  propagation_contains: []
+notes: RSS grows monotonically; the memory anomaly must fire before OOM.

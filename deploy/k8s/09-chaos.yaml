@@ -1,0 +1,43 @@
+# Chaos orchestrator: fault injection API (scenarios shared with the benchmark).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chaos
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: chaos }
+  template:
+    metadata:
+      labels: { app: chaos }
+    spec:
+      containers:
+        - name: chaos
+          image: rca-platform/python:dev
+          workingDir: /app/services/chaos_orchestrator
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: SCENARIO_DIR, value: /app/benchmark/scenarios }
+          ports:
+            - containerPort: 8010
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8010 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chaos
+  namespace: rca
+spec:
+  selector: { app: chaos }
+  ports:
+    - port: 8010

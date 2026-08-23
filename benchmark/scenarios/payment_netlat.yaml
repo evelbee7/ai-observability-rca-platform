@@ -1,0 +1,16 @@
+name: payment_netlat
+title: Network latency between order and payment (cascading failure)
+injection:
+  type: netlat
+  target: payment
+  proxy: order_to_payment
+  latency_ms: 1500
+  duration_min: 10
+expected:
+  root_service: payment
+  cause_category: network_latency
+  propagation_contains: ["order"]
+notes: >-
+  The classic cascade: payment becomes slow on the network path, order calls
+  time out, checkout error rate spikes. The RCA must blame the network path to
+  payment, not the order service that merely observed timeouts.

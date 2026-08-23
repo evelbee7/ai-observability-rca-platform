@@ -1,0 +1,12 @@
+name: payment_errors
+title: Payment service throws exceptions on most requests
+injection:
+  type: errors
+  target: payment
+  rate: 0.9
+  duration_min: 10
+expected:
+  root_service: payment
+  cause_category: bug_logic
+  propagation_contains: ["order"]
+notes: Baseline fault — stack traces should dominate error templates.

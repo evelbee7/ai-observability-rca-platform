@@ -1,0 +1,12 @@
+name: inventory_errors
+title: Inventory service fails (second cascade path)
+injection:
+  type: errors
+  target: inventory
+  rate: 0.85
+  duration_min: 10
+expected:
+  root_service: inventory
+  cause_category: bug_logic
+  propagation_contains: ["order"]
+notes: Varies the faulty service so the benchmark is not payment-only.

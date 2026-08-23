@@ -1,0 +1,381 @@
+name: rca-platform
+
+# ---------------------------------------------------------------------------
+# AI-Native Observability & RCA Platform — full local stack.
+#
+#   docker compose up -d --build      # start everything
+#   docker compose logs -f rca-engine
+#   docker compose profile:tools run --rm benchmark   # accuracy benchmark
+#
+# First run downloads the LLM (~4.7 GB for qwen2.5:7b-instruct) — watch
+# `docker compose logs -f ollama-init`, then verify with `make doctor`.
+# ---------------------------------------------------------------------------
+
+x-py-service: &py-service
+  build:
+    context: ..
+    dockerfile: deploy/docker/python-service.Dockerfile
+  image: rca-platform/python:dev
+  restart: unless-stopped
+  env_file:
+    - path: ../.env
+      required: false
+
+x-app-env: &app-env
+  CH_HOST: clickhouse
+  CH_PORT: "8123"
+  CH_DB: observability
+  KAFKA_BROKERS: redpanda:9092
+  LLM_BASE_URL: http://ollama:11434/v1
+  LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b-instruct}
+  RCA_ENGINE_URL: http://rca-engine:8020
+  CHAOS_URL: http://chaos:8010
+  TOXIPROXY_URL: http://toxiproxy:8474
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+
+services:
+  # --- storage & transport -------------------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: observability
+    ports:
+      - "8123:8123"
+    volumes:
+      - ch-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ulimits:
+      nofile: 262144
+
+  redpanda:
+    image: redpandadata/redpanda:v24.1.11
+    command:
+      - redpanda
+      - start
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --overprovisioned
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - PLAINTEXT://redpanda:9092
+    restart: unless-stopped
+    ports:
+      - "9092:9092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info", "-X", "brokers=redpanda:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.108.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    restart: unless-stopped
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    restart: unless-stopped
+    ports:
+      - "8474:8474"
+      - "8021-8024:8021-8024"
+
+  # --- LLM -------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:0.12.6
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # GPU users: uncomment to let the container see the host GPU.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  ollama-init:
+    image: ollama/ollama:0.12.6
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "waiting for ollama server..."
+        until ollama list >/dev/null 2>&1; do sleep 2; done
+        echo "pulling ${LLM_MODEL:-qwen2.5:7b-instruct} (first run: ~4.7 GB)..."
+        exec ollama pull "$${OLLAMA_MODEL}"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${LLM_MODEL:-qwen2.5:7b-instruct}
+    restart: "no"
+    depends_on:
+      - ollama
+
+  # --- schema ------------------------------------------------------------------
+  db-migrate:
+    <<: *py-service
+    working_dir: /app
+    command: ["python", "-m", "rca_common.migrate", "--dir", "db/migrations"]
+    environment:
+      <<: *app-env
+    restart: "no"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  # --- demo application ----------------------------------------------------------
+  order:
+    <<: *py-service
+    working_dir: /app/services/generators
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      SERVICE_ROLE: order
+      OTEL_SERVICE_NAME: order
+      # Calls go through toxiproxy so netlat scenarios need no restarts.
+      PAYMENT_BASE_URL: http://toxiproxy:8021
+      INVENTORY_BASE_URL: http://toxiproxy:8022
+      AUTH_BASE_URL: http://toxiproxy:8023
+    ports:
+      - "8001:8001"
+    depends_on:
+      - otel-collector
+      - toxiproxy
+
+  payment:
+    <<: *py-service
+    working_dir: /app/services/generators
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      SERVICE_ROLE: payment
+      OTEL_SERVICE_NAME: payment
+      AUTH_BASE_URL: http://toxiproxy:8024
+    ports:
+      - "8002:8002"
+    depends_on:
+      - otel-collector
+      - toxiproxy
+
+  inventory:
+    <<: *py-service
+    working_dir: /app/services/generators
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      SERVICE_ROLE: inventory
+      OTEL_SERVICE_NAME: inventory
+    ports:
+      - "8003:8003"
+    depends_on:
+      - otel-collector
+
+  auth:
+    <<: *py-service
+    working_dir: /app/services/generators
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      SERVICE_ROLE: auth
+      OTEL_SERVICE_NAME: auth
+    ports:
+      - "8004:8004"
+    depends_on:
+      - otel-collector
+
+  traffic:
+    <<: *py-service
+    working_dir: /app/services/generators
+    command: ["python", "-m", "traffic"]
+    environment:
+      <<: *app-env
+      OTEL_SERVICE_NAME: traffic
+      TRAFFIC_RPS: ${TRAFFIC_RPS:-5}
+      ORDER_URL: http://order:8001
+    depends_on:
+      - order
+
+  # --- platform services ---------------------------------------------------------
+  ingestion-logs:
+    <<: *py-service
+    working_dir: /app/services/ingestion
+    command: ["python", "-m", "app.main", "--signal", "logs"]
+    environment:
+      <<: *app-env
+      DRAIN_STATE_PATH: /data/drain_logs.bin
+    volumes:
+      - drain-state:/data
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+
+  ingestion-metrics:
+    <<: *py-service
+    working_dir: /app/services/ingestion
+    command: ["python", "-m", "app.main", "--signal", "metrics"]
+    environment:
+      <<: *app-env
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+
+  ingestion-traces:
+    <<: *py-service
+    working_dir: /app/services/ingestion
+    command: ["python", "-m", "app.main", "--signal", "traces"]
+    environment:
+      <<: *app-env
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+
+  anomaly-detector:
+    <<: *py-service
+    working_dir: /app/services/anomaly_detector
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      DETECTOR_INTERVAL_S: "30"
+      DETECTOR_Z_THRESHOLD: "3.0"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      rca-engine:
+        condition: service_started
+
+  rca-engine:
+    <<: *py-service
+    working_dir: /app/services/rca_engine
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      RCA_CONTEXT_TOKEN_BUDGET: "8000"
+    ports:
+      - "8020:8020"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      ollama-init:
+        condition: service_completed_successfully
+
+  chaos:
+    <<: *py-service
+    working_dir: /app/services/chaos_orchestrator
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+      SCENARIO_DIR: /app/benchmark/scenarios
+    ports:
+      - "8010:8010"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      order:
+        condition: service_started
+      payment:
+        condition: service_started
+      inventory:
+        condition: service_started
+      auth:
+        condition: service_started
+      toxiproxy:
+        condition: service_started
+
+  api:
+    <<: *py-service
+    working_dir: /app/services/api
+    command: ["python", "-m", "app.main"]
+    environment:
+      <<: *app-env
+    ports:
+      - "8030:8030"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      rca-engine:
+        condition: service_started
+      chaos:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ../frontend
+    image: rca-platform/frontend:dev
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+  # --- tools (run on demand) ----------------------------------------------------
+  rca-cli:
+    <<: *py-service
+    profiles: ["tools"]
+    working_dir: /app
+    command:
+      [
+        "python",
+        "-c",
+        "print('usage: docker compose --profile tools run --rm rca-cli python scripts/rca_cli.py --service payment')",
+      ]
+    entrypoint: [""]
+    environment:
+      <<: *app-env
+    depends_on:
+      - rca-engine
+
+  benchmark:
+    <<: *py-service
+    profiles: ["tools"]
+    working_dir: /app/benchmark
+    command: ["python", "-m", "runner"]
+    environment:
+      <<: *app-env
+      API_URL: http://api:8030
+      # Shorter cooldown so consecutive scenarios on one service are scored.
+      DETECTOR_INCIDENT_COOLDOWN_S: "120"
+    volumes:
+      - ../benchmark/runs:/app/benchmark/runs
+    depends_on:
+      - chaos
+      - rca-engine
+      - api
+
+volumes:
+  ch-data:
+  redpanda-data:
+  ollama-data:
+  drain-state:

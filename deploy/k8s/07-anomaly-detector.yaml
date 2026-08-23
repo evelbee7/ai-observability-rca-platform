@@ -1,0 +1,25 @@
+# Anomaly detector: deterministic statistics that trigger the RCA engine.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: anomaly-detector
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: anomaly-detector }
+  template:
+    metadata:
+      labels: { app: anomaly-detector }
+    spec:
+      containers:
+        - name: detector
+          image: rca-platform/python:dev
+          workingDir: /app/services/anomaly_detector
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }

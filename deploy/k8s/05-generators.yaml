@@ -1,0 +1,209 @@
+# Demo application: order -> payment -> inventory / auth, plus load.
+# One Deployment per generator; downstream URLs go through toxiproxy.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  namespace: rca
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: rca-platform/python:dev
+          workingDir: /app
+          command: ["python", "-m", "rca_common.migrate", "--dir", "db/migrations"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: order }
+  template:
+    metadata:
+      labels: { app: order }
+    spec:
+      containers:
+        - name: order
+          image: rca-platform/python:dev
+          workingDir: /app/services/generators
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: SERVICE_ROLE, value: order }
+            - { name: PAYMENT_BASE_URL, value: http://toxiproxy:8021 }
+            - { name: INVENTORY_BASE_URL, value: http://toxiproxy:8022 }
+            - { name: AUTH_BASE_URL, value: http://toxiproxy:8023 }
+          ports:
+            - containerPort: 8001
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order
+  namespace: rca
+spec:
+  selector: { app: order }
+  ports:
+    - port: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: payment }
+  template:
+    metadata:
+      labels: { app: payment }
+    spec:
+      containers:
+        - name: payment
+          image: rca-platform/python:dev
+          workingDir: /app/services/generators
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: SERVICE_ROLE, value: payment }
+            - { name: AUTH_BASE_URL, value: http://toxiproxy:8024 }
+          ports:
+            - containerPort: 8002
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment
+  namespace: rca
+spec:
+  selector: { app: payment }
+  ports:
+    - port: 8002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: inventory }
+  template:
+    metadata:
+      labels: { app: inventory }
+    spec:
+      containers:
+        - name: inventory
+          image: rca-platform/python:dev
+          workingDir: /app/services/generators
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: SERVICE_ROLE, value: inventory }
+          ports:
+            - containerPort: 8003
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: rca
+spec:
+  selector: { app: inventory }
+  ports:
+    - port: 8003
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: auth }
+  template:
+    metadata:
+      labels: { app: auth }
+    spec:
+      containers:
+        - name: auth
+          image: rca-platform/python:dev
+          workingDir: /app/services/generators
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: SERVICE_ROLE, value: auth }
+          ports:
+            - containerPort: 8004
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: rca
+spec:
+  selector: { app: auth }
+  ports:
+    - port: 8004
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: traffic }
+  template:
+    metadata:
+      labels: { app: traffic }
+    spec:
+      containers:
+        - name: traffic
+          image: rca-platform/python:dev
+          workingDir: /app/services/generators
+          command: ["python", "-m", "traffic"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          env:
+            - { name: ORDER_URL, value: http://order:8001 }
+            - { name: TRAFFIC_RPS, value: "5" }
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 192Mi }

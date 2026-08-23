@@ -1,0 +1,41 @@
+# RCA engine: curated context + LLM root cause analysis.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rca-engine
+  namespace: rca
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: rca-engine }
+  template:
+    metadata:
+      labels: { app: rca-engine }
+    spec:
+      containers:
+        - name: engine
+          image: rca-platform/python:dev
+          workingDir: /app/services/rca_engine
+          command: ["python", "-m", "app.main"]
+          envFrom:
+            - configMapRef:
+                name: platform-env
+          ports:
+            - containerPort: 8020
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8020 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rca-engine
+  namespace: rca
+spec:
+  selector: { app: rca-engine }
+  ports:
+    - port: 8020
